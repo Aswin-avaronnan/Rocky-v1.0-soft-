@@ -19,6 +19,9 @@ import os
 import sys
 import argparse
 import httpx
+import threading
+import time
+import mascot
 
 # ── ANSI colors ───────────────────────────────────────────────────────────────
 RESET   = "\033[0m"
@@ -72,6 +75,7 @@ def extract_emotion(text: str) -> str:
 
 
 def print_header():
+    print(mascot.colorize_mascot(mascot.ROCKY_ASCII, EMOTION_COLORS["[happy-trill]"]))
     print(f"""
 {ROCKY}{BOLD}╔══════════════════════════════════════════╗
 ║   🪨  ROCKY - Eridian Science Officer   ║
@@ -93,15 +97,53 @@ def print_help():
 
 
 def print_rocky(response: str, last_emotion_ref: list):
-    """Print Rocky's response with emotion indicator."""
+    """Print Rocky's response with emotion indicator and mascot."""
     emotion = extract_emotion(response)
     last_emotion_ref[0] = emotion
 
-    emo_display = EMOTION_DISPLAY.get(emotion, emotion)
     emo_col = EMOTION_COLORS.get(emotion, EMOTION)
+    
+    # Use mascot sidecar layout
+    output = mascot.get_mascot_with_speech(response, emo_col, emotion)
+    print(output)
 
-    print(f"  {emo_col}{DIM}{emo_display}{RESET}")
-    print(f"{ROCKY}{BOLD}Rocky:{RESET} {color_response(response)}\n")
+
+# ── ANIMATION HELPER ──────────────────────────────────────────────────────────
+
+class ThinkingAnimation(threading.Thread):
+    def __init__(self, emotion_color=EMOTION_COLORS["[thinking-hum]"]):
+        super().__init__()
+        self.stop_event = threading.Event()
+        self.emotion_color = emotion_color
+        self.lines_printed = 0
+
+    def run(self):
+        frame = 0
+        while not self.stop_event.is_set():
+            art = mascot.get_thinking_frame(frame, self.emotion_color)
+            art_lines = art.splitlines()
+            if not art_lines[0].strip(): art_lines.pop(0)
+            
+            # Print art
+            for line in art_lines:
+                sys.stdout.write(line + "\n")
+            sys.stdout.write(f"{DIM}Rocky is thinking...{RESET}\n")
+            
+            self.lines_printed = len(art_lines) + 1
+            time.sleep(0.15)
+            
+            if not self.stop_event.is_set():
+                # Move cursor back up
+                sys.stdout.write(f"\033[{self.lines_printed}A")
+            frame += 1
+
+    def stop(self):
+        self.stop_event.set()
+        # Clear the thinking animation area
+        for _ in range(self.lines_printed):
+            sys.stdout.write("\033[K\n")
+        sys.stdout.write(f"\033[{self.lines_printed}A")
+        sys.stdout.flush()
 
 
 # ── LOCAL MODE ────────────────────────────────────────────────────────────────
@@ -166,14 +208,17 @@ def run_local():
                 print_help()
             continue
 
-        # Call agent
+        # Call agent with animation
+        anim = ThinkingAnimation()
+        anim.start()
         try:
-            print(f"{DIM}Rocky is thinking...{RESET}", end="\r", flush=True)
             result = agent.respond(raw)
-            print(" " * 30, end="\r")  # clear thinking line
         except Exception as e:
+            anim.stop()
             print(f"{ERROR}Agent error: {e}{RESET}\n")
             continue
+        finally:
+            anim.stop()
 
         if debug:
             print(f"\n{DEBUG}[DEBUG STEPS]{RESET}")
@@ -243,16 +288,20 @@ def run_remote(url: str):
                 print_help()
             continue
 
+        anim = ThinkingAnimation()
+        anim.start()
         try:
-            print(f"{DIM}Rocky is thinking...{RESET}", end="\r", flush=True)
             response = client.send(raw)
-            print(" " * 30, end="\r")
         except httpx.HTTPStatusError as e:
+            anim.stop()
             print(f"{ERROR}HTTP {e.response.status_code}: {e.response.text[:200]}{RESET}\n")
             continue
         except httpx.RequestError as e:
+            anim.stop()
             print(f"{ERROR}Connection error: {e}{RESET}\n")
             continue
+        finally:
+            anim.stop()
 
         print_rocky(response, last_emotion)
 

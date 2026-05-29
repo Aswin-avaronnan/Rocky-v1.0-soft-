@@ -46,12 +46,28 @@ A polished CLI for interacting with the agent.
 
 ---
 
-## Technical Stack
+## Latest Update: Terminal Mascot System (May 30, 2026)
+
+The project has been updated with a high-fidelity visual representation of Rocky for the terminal interface.
+
+### 1. Mascot Module (`terminal_client/mascot.py`)
+*   **Visual Design**: A complex ASCII template using 256-color ANSI codes. It replicates Rocky's movie appearance with a **gray/brown stone texture** and **green gel splotches**.
+*   **Emotional Glow**: A dynamic rendering function that injects emotion-specific colors into the core of the ASCII art based on Rocky's response tags.
+*   **Sidecar Layout Engine**: A formatter that aligns the ASCII mascot to the left and wraps Rocky's speech to the right, creating a polished, modern CLI experience.
+
+### 2. Integration & Animation (`terminal_client/chat.py`)
+*   **Animated Thinking State**: Implemented using a background thread (`ThinkingAnimation` class). While the API is processing, the mascot "pulses" and "vibrates" (mimicking Eridian communication) to provide immediate visual feedback.
+*   **Unified UI**: The header and message display now utilize the mascot module for a consistent visual identity.
+
+---
+
+## Technical Stack (Updated)
 
 *   **Model**: Mistral-7B-Instruct-v0.3 (via Hugging Face Inference API).
 *   **Language**: Python 3.
 *   **Communication**: `httpx` for API calls.
-*   **UI/Server**: `Gradio` for the backend API and web interface.
+*   **UI/Server**: `Gradio` for the backend, **Advanced ANSI/ASCII rendering** for the terminal.
+*   **Animation**: Threaded cursor management in Python for flicker-free terminal updates.
 *   **Character Logic**: Custom heuristic-based critique and improvement loop.
 
 ---
