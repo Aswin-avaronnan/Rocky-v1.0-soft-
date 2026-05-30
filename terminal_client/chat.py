@@ -3,7 +3,7 @@ Rocky Terminal Client - V0.1 Beta Test
 Talk to Rocky from your terminal.
 
 Usage:
-  python chat.py --local                  # run agent locally (needs HF_TOKEN env var)
+  python chat.py --local                  # run agent locally (needs GROQ_API_KEY env var)
   python chat.py --url https://your-space.hf.space
 
 Commands during chat:
@@ -159,7 +159,7 @@ def run_local():
         print(f"{DIM}Ensure hf_space/ is sibling of terminal_client/{RESET}")
         sys.exit(1)
 
-    print(f"{DIM}[Backend: HuggingFace Inference API — Mistral-7B]{RESET}\n")
+    print(f"{DIM}[Backend: Groq API — Llama 3.3 70B (free)]{RESET}\n")
 
     agent = RockyAgent()
     debug = False
@@ -168,8 +168,8 @@ def run_local():
     print_header()
     print(f"{DIM}[Mode: LOCAL — agent running in-process]{RESET}\n")
 
-    if not os.environ.get("HF_TOKEN"):
-        print(f"{ERROR}Warning: HF_TOKEN not set. Set it with: export HF_TOKEN=hf_xxx{RESET}\n")
+    if not os.environ.get("GROQ_API_KEY"):
+        print(f"{ERROR}Warning: GROQ_API_KEY not set. Set it with: export GROQ_API_KEY=gsk_xxx{RESET}\n")
 
     while True:
         try:
@@ -317,7 +317,7 @@ Examples:
   python chat.py --url https://your-username-rocky.hf.space
         """,
     )
-    parser.add_argument("--local", action="store_true", help="Run agent locally (needs HF_TOKEN)")
+    parser.add_argument("--local", action="store_true", help="Run agent locally (needs GROQ_API_KEY)")
     parser.add_argument("--url", default="", help="HuggingFace Space URL for remote mode")
     args = parser.parse_args()
 

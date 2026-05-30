@@ -1,116 +1,85 @@
 """
-Rocky Agent - Core loop with memory and HuggingFace Inference API.
+Rocky Agent - Core loop with memory and Groq API.
 Observe → Think → Generate → Critique → Finalize
+
+Backend: Groq (free, no credit card)
+Model:   llama-3.3-70b-versatile  (falls back to llama3-8b-8192)
+Get key: console.groq.com → API Keys (takes 60 seconds, free)
 """
 
 import os
-import re
-import json
-import time
 import httpx
-from typing import Optional
 from rocky_persona import ROCKY_SYSTEM_PROMPT, EMOTION_TAGS
 
 
-HF_API_URL = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.3"
-HF_TOKEN = os.environ.get("HF_TOKEN", "")
+GROQ_API_URL    = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
+PRIMARY_MODEL   = "llama-3.3-70b-versatile"
+FALLBACK_MODEL  = "llama3-8b-8192"
 
-MAX_HISTORY = 20        # messages kept in context
-MAX_RETRIES = 3
-TIMEOUT = 60.0
+MAX_HISTORY = 20
+MAX_TOKENS  = 180
+TIMEOUT     = 30.0
 
 
 class RockyAgent:
     def __init__(self):
-        self.history: list[dict] = []
-        self.message_count: int = 0
-        self.human_facts: list[str] = []   # things Rocky remembers about the human
-        self.headers = {
-            "Authorization": f"Bearer {HF_TOKEN}",
-            "Content-Type": "application/json",
+        self.history: list[dict]    = []
+        self.message_count: int     = 0
+        self.human_facts: list[str] = []
+        self.model: str             = PRIMARY_MODEL
+        self._headers = {
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type":  "application/json",
         }
 
-    # ── Observe ──────────────────────────────────────────────────────────────
+    # ── Observe ───────────────────────────────────────────────────────────────
     def observe(self, human_input: str) -> str:
-        """Clean and validate input."""
         text = human_input.strip()
         if not text:
             raise ValueError("Empty input")
         return text
 
-    # ── Build prompt ─────────────────────────────────────────────────────────
-    def build_prompt(self, human_input: str) -> str:
-        """Assemble full prompt with system context and history."""
-        facts_block = ""
+    # ── Build messages ────────────────────────────────────────────────────────
+    def build_messages(self, human_input: str) -> list[dict]:
+        system = ROCKY_SYSTEM_PROMPT
         if self.human_facts:
-            facts_block = "\nFACTS ROCKY KNOWS ABOUT THIS HUMAN:\n" + "\n".join(
-                f"- {f}" for f in self.human_facts[-10:]
-            )
+            system += "\n\nFACTS ROCKY KNOWS ABOUT THIS HUMAN:\n"
+            system += "\n".join(f"- {f}" for f in self.human_facts[-10:])
 
-        messages = [{"role": "system", "content": ROCKY_SYSTEM_PROMPT + facts_block}]
+        messages = [{"role": "system", "content": system}]
         messages += self.history[-MAX_HISTORY:]
         messages.append({"role": "user", "content": human_input})
+        return messages
 
-        # Mistral instruct format
-        prompt = "<s>"
-        for msg in messages:
-            if msg["role"] == "system":
-                prompt += f"[INST] <<SYS>>\n{msg['content']}\n<</SYS>>\n\n"
-            elif msg["role"] == "user":
-                if not prompt.endswith("[INST] "):
-                    prompt += "[INST] "
-                prompt += f"{msg['content']} [/INST]"
-            elif msg["role"] == "assistant":
-                prompt += f" {msg['content']} </s><s>"
-
-        return prompt
-
-    # ── Generate ─────────────────────────────────────────────────────────────
-    def generate(self, prompt: str) -> str:
-        """Call HuggingFace Inference API with retries."""
+    # ── Generate ──────────────────────────────────────────────────────────────
+    def generate(self, messages: list[dict]) -> str:
         payload = {
-            "inputs": prompt,
-            "parameters": {
-                "max_new_tokens": 150,
-                "temperature": 0.82,
-                "top_p": 0.92,
-                "repetition_penalty": 1.15,
-                "do_sample": True,
-                "return_full_text": False,
-            },
+            "model":       self.model,
+            "messages":    messages,
+            "max_tokens":  MAX_TOKENS,
+            "temperature": 0.82,
+            "top_p":       0.92,
         }
 
-        for attempt in range(MAX_RETRIES):
-            try:
-                with httpx.Client(timeout=TIMEOUT) as client:
-                    resp = client.post(HF_API_URL, headers=self.headers, json=payload)
+        with httpx.Client(timeout=TIMEOUT) as client:
+            resp = client.post(GROQ_API_URL, headers=self._headers, json=payload)
 
-                if resp.status_code == 503:
-                    # Model loading - wait and retry
-                    wait = resp.json().get("estimated_time", 20)
-                    print(f"  [agent] Model loading, waiting {wait:.0f}s...")
-                    time.sleep(min(wait, 30))
-                    continue
+        # Primary model unavailable → try fallback once
+        if resp.status_code in (400, 404) and self.model == PRIMARY_MODEL:
+            self.model = FALLBACK_MODEL
+            payload["model"] = FALLBACK_MODEL
+            with httpx.Client(timeout=TIMEOUT) as client:
+                resp = client.post(GROQ_API_URL, headers=self._headers, json=payload)
 
-                resp.raise_for_status()
-                data = resp.json()
+        if resp.status_code == 429:
+            raise RuntimeError("Rate limit hit. Wait a moment and try again.")
 
-                if isinstance(data, list) and data:
-                    return data[0].get("generated_text", "").strip()
-                elif isinstance(data, dict):
-                    return data.get("generated_text", "").strip()
+        resp.raise_for_status()
+        return resp.json()["choices"][0]["message"]["content"].strip()
 
-            except httpx.TimeoutException:
-                print(f"  [agent] Timeout on attempt {attempt + 1}")
-                if attempt == MAX_RETRIES - 1:
-                    raise
-                time.sleep(5)
-
-        return ""
-
-    # ── Critique ─────────────────────────────────────────────────────────────
+    # ── Critique ──────────────────────────────────────────────────────────────
     def critique(self, response: str) -> tuple[bool, list[str]]:
-        """Check response quality. Returns (is_valid, issues)."""
         issues = []
 
         if not response:
@@ -132,16 +101,13 @@ class RockyAgent:
 
         return len(issues) == 0, issues
 
-    # ── Improve ──────────────────────────────────────────────────────────────
+    # ── Improve ───────────────────────────────────────────────────────────────
     def improve(self, response: str, issues: list[str]) -> str:
-        """Fix common issues without another API call."""
         fixed = response
 
-        # Add emotion tag if missing
         if "missing emotion tag" in issues:
             fixed = "[curious-ping] " + fixed
 
-        # Truncate if too long - cut at sentence boundary
         if "too long" in issues:
             sentences = fixed.split(".")
             fixed = ".".join(sentences[:3]).strip()
@@ -152,7 +118,6 @@ class RockyAgent:
 
     # ── Extract facts ─────────────────────────────────────────────────────────
     def extract_human_facts(self, human_input: str) -> None:
-        """Simple heuristic to remember what human says about themselves."""
         lower = human_input.lower()
         triggers = ["my name is", "i am", "i'm", "i work", "i like", "i love",
                     "i have", "i live", "i study", "i'm from", "i feel"]
@@ -165,27 +130,23 @@ class RockyAgent:
 
     # ── Main respond loop ─────────────────────────────────────────────────────
     def respond(self, human_input: str) -> dict:
-        """
-        Full agent loop:
-        observe → build prompt → generate → critique → improve → finalize
-        """
         steps = []
 
         # 1. Observe
         text = self.observe(human_input)
-        steps.append(f"observe: '{text[:60]}...' " if len(text) > 60 else f"observe: '{text}'")
+        steps.append(f"observe: '{text[:60]}...'" if len(text) > 60 else f"observe: '{text}'")
 
         # 2. Extract facts about human
         self.extract_human_facts(text)
         self.message_count += 1
 
-        # 3. Build prompt
-        prompt = self.build_prompt(text)
-        steps.append(f"prompt built: {len(prompt)} chars, history={len(self.history)} msgs")
+        # 3. Build messages
+        messages = self.build_messages(text)
+        steps.append(f"context: {len(messages)} messages, facts={len(self.human_facts)}")
 
         # 4. Generate
-        raw = self.generate(prompt)
-        steps.append(f"generated: '{raw[:80]}...' " if len(raw) > 80 else f"generated: '{raw}'")
+        raw = self.generate(messages)
+        steps.append(f"generated ({self.model}): '{raw[:80]}...'" if len(raw) > 80 else f"generated: '{raw}'")
 
         # 5. Critique
         valid, issues = self.critique(raw)
@@ -204,17 +165,19 @@ class RockyAgent:
                 break
 
         # 8. Update history
-        self.history.append({"role": "user", "content": text})
-        self.history.append({"role": "assistant", "content": final})
+        self.history.append({"role": "user",      "content": text})
+        self.history.append({"role": "assistant",  "content": final})
 
         return {
-            "response": final,
-            "emotion": emotion,
+            "response":      final,
+            "emotion":       emotion,
             "message_count": self.message_count,
-            "steps": steps,
+            "model":         self.model,
+            "steps":         steps,
         }
 
     def reset(self):
-        self.history = []
+        self.history       = []
         self.message_count = 0
-        self.human_facts = []
+        self.human_facts   = []
+        self.model         = PRIMARY_MODEL

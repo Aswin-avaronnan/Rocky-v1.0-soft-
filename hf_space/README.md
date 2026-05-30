@@ -1,5 +1,5 @@
 ---
-title: Rocky - Project Hail Mary AI
+title: Rocky - Project Hail Mary
 emoji: 🪨
 colorFrom: gray
 colorTo: stone
@@ -9,10 +9,10 @@ app_file: app.py
 pinned: false
 ---
 
-# Rocky - Eridian AI Agent
+# Rocky — Eridian AI Agent
+Backend: Groq (Llama 3.3 70B, free tier)
 
-An AI embodiment of Rocky from "Project Hail Mary" by Andy Weir.
-
-## Environment Variables Required
-Set in HuggingFace Space secrets:
-- `HF_TOKEN` - Your HuggingFace API token (for inference API)
+## Secret required
+Space Settings → Variables and Secrets → New Secret:
+  Name:  GROQ_API_KEY
+  Value: gsk_xxxxxxxxxx   (get free at console.groq.com)
